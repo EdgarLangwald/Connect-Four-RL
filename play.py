@@ -61,14 +61,6 @@ def _load_model(path):
     return model
 
 
-def _save_game(moves, env_name):
-    os.makedirs('saves/games', exist_ok=True)
-    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-    path = f'saves/games/game_{ts}.pkl'
-    with open(path, 'wb') as f:
-        pickle.dump({'moves': moves, 'env': env_name}, f)
-    return path
-
 
 # ── Game session (state + navigation logic) ───────────────────────────────────
 
@@ -183,7 +175,6 @@ class _UI:
         self._sess       = None
         self._rematch_fn = None
         self._end_shown  = False
-        self._game_saved = False
         self._box        = widgets.VBox([])
         display(self._box)
         self._main_menu()
@@ -315,7 +306,6 @@ class _UI:
         nav = widgets.HBox([self._b_back, self._b_clear, self._b_fwd,
                             widgets.Label('   '), self._b_menu])
         self._end_shown  = False
-        self._game_saved = False
         # layout: [status=0, cols=1, board=2, nav=3, (end_btns=4 when game over)]
         self._set([self._w_status, self._w_cols, self._w_board, nav])
         self._sync_nav()
@@ -384,15 +374,11 @@ class _UI:
     def _on_clear(self):
         s = self._sess
         s.clear_future()
-        self._game_saved = False  # new path — allow re-save
         self._redraw()
         if s.mode == 'human' and not s.is_human_turn() and s.env.winner == 0:
             self._ai_step()
 
     def _on_menu(self):
-        s = self._sess
-        if s and s.mode != 'watch' and s.history and not self._game_saved:
-            _save_game(s.history, self._envname)
         self._main_menu()
 
     def _ai_step(self):
@@ -405,11 +391,6 @@ class _UI:
                 self._on_game_over()
 
     def _on_game_over(self):
-        if not self._game_saved:
-            s = self._sess
-            if s.mode != 'watch' and s.history:
-                _save_game(s.history, self._envname)
-            self._game_saved = True
         self._show_end_btns()
 
     def _show_end_btns(self):
@@ -440,11 +421,6 @@ class _UI:
             return
         with open(path, 'wb') as f:
             pickle.dump({'moves': s.history, 'env': self._envname}, f)
-
-    def _autosave(self):
-        s = self._sess
-        if s.mode != 'watch' and s.history:
-            _save_game(s.history, self._envname)
 
     # ── Rendering ────────────────────────────────────────────────────────────
 
