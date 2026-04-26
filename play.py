@@ -94,7 +94,9 @@ class _Session:
             return True
         if self.env.winner != 0:
             return False
-        return self.mode == 'ai'  # can generate new AI move
+        if self.mode == 'ai':
+            return True
+        return not self.is_human_turn()  # human mode: AI's turn
 
     def has_future(self):
         return self.mode != 'watch' and bool(self.future)
@@ -175,6 +177,8 @@ class _UI:
         self._sess       = None
         self._rematch_fn = None
         self._end_shown  = False
+        self._v1         = None   # value estimate for player 1 (from their model)
+        self._v2         = None   # value estimate for player 2 (from their model)
         self._box        = widgets.VBox([])
         display(self._box)
         self._main_menu()
@@ -276,8 +280,6 @@ class _UI:
         m2 = None if human_p == 2 else ai
         self._sess = _Session(copy.deepcopy(self._proto), m1, m2, human_p, None)
         self._open_game()
-        if human_p == 2:       # AI is player 1 — goes first
-            self._ai_step()
 
     def _start_ai(self, m1, m2, rematch_fn):
         self._rematch_fn = rematch_fn
@@ -287,6 +289,7 @@ class _UI:
     # ── Game screen ──────────────────────────────────────────────────────────
 
     def _open_game(self):
+        self._compute_values()
         L = widgets.Layout
         self._w_status = widgets.HTML(self._status_html())
         self._w_board  = widgets.HTML(self._board_html())
@@ -332,6 +335,7 @@ class _UI:
         self._b_clear.layout.display = '' if s.has_future() else 'none'
 
     def _redraw(self):
+        self._compute_values()
         self._w_status.value = self._status_html()
         self._w_board.value  = self._board_html()
         new_cols = self._make_cols()
@@ -354,8 +358,6 @@ class _UI:
         self._redraw()
         if s.env.winner != 0:
             self._on_game_over()
-        else:
-            self._ai_step()
 
     def _on_fwd(self):
         s = self._sess
@@ -364,8 +366,6 @@ class _UI:
         self._redraw()
         if s.env.winner != 0:
             self._on_game_over()
-        elif s.mode == 'human' and not s.is_human_turn() and not s.future:
-            self._ai_step()
 
     def _on_back(self):
         self._sess.step_back()
@@ -424,6 +424,37 @@ class _UI:
 
     # ── Rendering ────────────────────────────────────────────────────────────
 
+    def _compute_values(self):
+        s = self._sess
+        if s is None:
+            self._v1 = self._v2 = None
+            return
+        env = s.env
+        for player, attr in [(1, '_v1'), (2, '_v2')]:
+            model = s.m1 if player == 1 else s.m2
+            if model is None:
+                setattr(self, attr, None)
+                continue
+            try:
+                dev = next(model.parameters()).device
+            except StopIteration:
+                setattr(self, attr, None)
+                continue
+            with torch.no_grad():
+                obs, _ = env.get_obs(player)
+                _, val = model(obs.to(dev))
+            setattr(self, attr, val.item())
+
+    def _value_bar_html(self, value, color, height):
+        fill = max(0.0, min(100.0, (value + 1) / 2 * 100))
+        return (
+            f'<div style="width:16px;height:{height}px;background:#1a1a2e;'
+            f'border-radius:6px;position:relative;overflow:hidden">'
+            f'<div style="position:absolute;bottom:0;width:100%;height:{fill:.1f}%;'
+            f'background:{color}"></div>'
+            f'</div>'
+        )
+
     def _board_html(self):
         if self._sess is None:
             return ''
@@ -446,11 +477,16 @@ class _UI:
                     f'</div></td>'
                 )
             rows.append('<tr>' + ''.join(cells) + '</tr>')
-        return (
+        table = (
             f'<table style="border-collapse:collapse;background:{self.BG};'
             f'padding:10px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.4)">'
             + ''.join(rows) + '</table>'
         )
+        bar_h = env.n * (SZ + 6) + 20
+        left  = self._value_bar_html(self._v1, self.C1, bar_h) if self._v1 is not None else ''
+        right = self._value_bar_html(self._v2, self.C2, bar_h) if self._v2 is not None else ''
+        return (f'<div style="display:inline-flex;align-items:center;gap:8px">'
+                f'{left}{table}{right}</div>')
 
     def _status_html(self):
         s = self._sess
